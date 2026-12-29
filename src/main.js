@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Tray, Menu, ipcMain, dialog, screen, nativeImage, shell, globalShortcut } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, dialog, screen, nativeImage, shell, globalShortcut, Notification } = require('electron');
 const path = require('path');
 const config = require('./config');
 const skins = require('./skins');
@@ -198,16 +198,25 @@ const ACTIONS = {
 // Register the global hotkeys listed in the settings (key combo -> action).
 function applyHotkeys() {
   globalShortcut.unregisterAll();
+  const taken = [];
   for (const hk of config.load().hotkeys || []) {
     const run = hk && hk.accel ? ACTIONS[hk.action] : null;
     if (!run) continue;
     try {
       if (!globalShortcut.register(hk.accel, run)) {
         console.warn('hotkey registration failed (already taken?):', hk.accel);
+        taken.push(hk.accel);
       }
     } catch (e) {
       console.warn('invalid hotkey:', hk.accel, e.message);
     }
+  }
+  // The console is invisible to users, so tell them which combos did not register.
+  if (taken.length) {
+    new Notification({
+      title: 'Rubber Duck Debugger',
+      body: `이 단축키는 이미 사용 중이라 등록되지 않았습니다: ${taken.join(', ')}`
+    }).show();
   }
 }
 

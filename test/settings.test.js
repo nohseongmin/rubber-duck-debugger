@@ -193,7 +193,56 @@ async function testSkinImport() {
   }
 }
 
-testSkinDeletion().then(testSkinImport).then(() => {
+function testHotkeyConflictNotice() {
+  console.log('\n[4] hotkeys taken by another app are reported to the user');
+  const mainSource = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf-8');
+  for (const scenario of [
+    { name: 'no conflict shows nothing', taken: [], expected: [] },
+    { name: 'one conflict names that combo', taken: ['Ctrl+Q'], expected: ['Ctrl+Q'] },
+    { name: 'partial failure names only the failed combos', taken: ['Ctrl+Q', 'Alt+H'], expected: ['Ctrl+Q', 'Alt+H'] }
+  ]) {
+    const hotkeys = [
+      { accel: 'Ctrl+Q', action: 'quack' },
+      { accel: 'Ctrl+W', action: 'quack' },
+      { accel: 'Alt+H', action: 'toggle-hide' }
+    ];
+    const registered = [];
+    const notices = [];
+    const context = vm.createContext({
+      __dirname: path.join(__dirname, '../src'),
+      require(request) {
+        if (request === 'electron') return {
+          app: { requestSingleInstanceLock: () => false, quit() {} },
+          ipcMain: { handle() {}, on() {} },
+          globalShortcut: {
+            unregisterAll() {},
+            register(accel) {
+              if (scenario.taken.includes(accel)) return false;
+              registered.push(accel);
+              return true;
+            }
+          },
+          Notification: function (opts) { this.show = () => notices.push(opts.body); }
+        };
+        if (request === './config') return { load: () => ({ hotkeys }) };
+        if (request === './skins') return {};
+        return require(request);
+      }
+    });
+    vm.runInContext(mainSource, context);
+    vm.runInContext('applyHotkeys();', context);
+
+    const body = notices[0] || '';
+    check(scenario.name + ': notice count', notices.length === (scenario.expected.length ? 1 : 0));
+    check(scenario.name + ': message lists the failed combos',
+      body === (scenario.expected.length
+        ? `이 단축키는 이미 사용 중이라 등록되지 않았습니다: ${scenario.expected.join(', ')}` : ''));
+    check(scenario.name + ': the rest stay registered',
+      registered.length === hotkeys.length - scenario.taken.length);
+  }
+}
+
+testSkinDeletion().then(testSkinImport).then(testHotkeyConflictNotice).then(() => {
   console.log(`\n${pass} passed, ${fail} failed\n`);
   process.exit(fail === 0 ? 0 : 1);
 }).catch((e) => {
